@@ -1,0 +1,39 @@
+name: Reproduce VePS
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go mod download && go mod verify
+      - run: test -z "$(gofmt -l .)" && make test
+      - run: make prove
+      - name: Verify the new proofs against the reference codes
+        run: |
+          for i in 0 1; do
+            build/verify build/demo/vk.bin build/demo/$i testdata/$i/hash.bin
+          done
+
+  training:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r training/requirements.txt
+      - run: make training-test train
+      - name: Replay training and compare exported artifacts
+        run: |
+          make train TRAIN_DIR=build/replay
+          cmp build/training/model.bin build/replay/model.bin
+          cmp build/training/run.json build/replay/run.json

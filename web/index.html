@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>VePS · TinyGo</title>
+<style>body{margin:8vh auto;max-width:640px;padding:1em;font:18px/1.5 system-ui;color:#162739}pre{padding:1em;color:#94ebca;background:#122335;border-radius:10px}</style>
+<h1>VePS 512 · TinyGo</h1>
+<p>Verify two Groth16 proofs, reject altered public signals and compare both witnesses against reference digests.</p>
+<pre id="result">WebAssembly · Web Worker
+</pre>
+<script>
+const worker = new Worker('./worker.mjs', {type:'module'});
+const output = document.querySelector('#result');
+worker.onmessage = ({data}) => output.textContent += data+'\n';
+worker.onerror = event => output.textContent += 'FAIL '+event.message;
+</script></html>

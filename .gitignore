@@ -1,0 +1,9 @@
+/build/
+/data/
+*.pt
+*.pth
+*.wtns
+*.r1cs
+.venv/
+.ruff_cache/
+__pycache__/
