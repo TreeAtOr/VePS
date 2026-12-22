@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHasher, hamming, verifier, witnessGenerator } from 'veps-phash';
+
+const test = path => readFileSync('testdata/' + path);
+const hash = await createHasher();
+const reference = hash(test('0/input.chw'));
+assert.equal(hamming(reference, hash(test('1/input.chw'))), 159);
+assert.throws(() => hash(new Uint8Array(1)), TypeError);
+assert.throws(() => hamming([], reference), TypeError);
+assert.throws(() => hamming(reference, reference.slice(1)), TypeError);
+const key = test('vk.bin');
+const verify = await verifier(key);
+key.fill(0);
+const proof = test('1/proof.bin');
+const signals = test('1/public.bin');
+assert.equal(verify.distance(proof, signals, reference), 159);
+assert.equal(verify.verifiedHash(proof.slice(1), signals), null);
+assert.throws(() => verify.distance(proof.slice(1), signals, reference), /Invalid VePS proof/);
+assert.equal(verify(proof, signals, reference), false);
+assert.equal(verify(proof, signals, test('1/hash.bin')), true);
+assert.equal(typeof witnessGenerator, 'function');
+console.log('Installed package passed');

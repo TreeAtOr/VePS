@@ -10,11 +10,15 @@ A verifier starts with a **trusted verification key for one model and circuit**,
 | H₀, H₁, H₂, H₃ | Four unsigned 128-bit words, each most significant bit first |
 | r, β | Evaluation point and byte lookup challenge |
 
-The full verifier is [verify.Check](../verify/verify.go). It parses the fixed profile, checks H against the caller's expected value, recomputes r and β from the proof commitment, and invokes [gnark's Groth16 verifier](https://github.com/Consensys-Incorporated/gnark/blob/master/backend/groth16/bn254/verify.go). The dependency version is pinned in [go.mod](../go.mod). Checking only the pairings would leave the external transcript unchecked.
+The [verifier](../verify/verify.go) exposes two operations. `VerifiedCode` parses the fixed profile, recomputes r and β from the proof commitment, and invokes [gnark's Groth16 verifier](https://github.com/Consensys-Incorporated/gnark/blob/master/backend/groth16/bn254/verify.go). It releases the 64 bytes of H only after verification. `Check` additionally requires H to equal a caller-supplied code. The dependency version is pinned in [go.mod](../go.mod). Checking only the pairings would leave the external transcript unchecked.
 
 The relation begins at planar RGB8 pixels, with channels R, G, B and row-major order inside a channel. It makes no statement about a JPEG, an uploaded file, EXIF, resizing, provenance, image meaning, a matching threshold, or robustness to edits. There can be many preimages of H. A verifier that wants to bind a particular external image needs a separate authenticated relation to that image. Accepting the sender's key or letting the sender choose the expected digest changes the statement.
 
 **Privacy boundary.** H, Y, r, β and the commitment are visible. A party can test candidate images by evaluating the polynomial at r. Do not promise anonymity, resistance to dictionary searches, or secrecy of low-entropy inputs. A WTNS contains the entire image. Keep it private. The included keys were generated locally without a production ceremony. The composition of this adapter, commitment and transcript has no independent audit or end-to-end security proof here.
+
+### Local distance policy
+
+A relying party may compute H_ref from a known reference image once, verify a proof for H and evaluate popcount(H XOR H_ref) locally. This accepts a different statement from exact equality if the chosen distance threshold is positive. H is public. Neither the comparison nor the threshold is part of the proof. A successful comparison cannot authenticate the file that the sender presents next to the proof.
 
 ## Exact inference
 

@@ -4,6 +4,38 @@ VePS is a research prototype for proving that a fixed neural network produced a 
 
 **The claim is about computation.** Given a trusted key and an expected code, the verifier checks a proof for a private pixel array consistent with that code and a public evaluation of the pixels. It does not authenticate a particular file, establish visual similarity or guarantee collision resistance. The public signals can help identify candidate images. The protocol is unaudited. Read [the statement and assumptions](docs/PROTOCOL.md) before integrating it.
 
+## Compare a reference with a proof
+
+Install the release archive with `npm install ./veps-phash-0.1.0.tgz`. The ESM package ships typed declarations, three independently loaded WASM modules and one compressed model. In Node.js 24 and in a browser Worker, reuse the hasher and verifier across requests.
+
+```js
+import { createHasher, hamming, verifier } from 'veps-phash';
+
+const hash = await createHasher();
+const reference = hash(referenceCHW);
+const verify = await verifier(trustedKey);
+
+// Each call verifies one proof. An invalid proof throws before comparison.
+const distance = verify.distance(proof, publicSignals, reference);
+
+// For two local images no verification key is needed.
+const localDistance = hamming(reference, hash(otherCHW));
+```
+
+All inputs are `Uint8Array`. A CHW image is 128×128 RGB8 in three consecutive channel planes. For canvas data use `rgbaToCHW(imageData.data)` after orienting and resizing to 128×128. It drops alpha. The choice of decoder, alpha compositing and resizing belongs to the application. Matching requires consistent preprocessing.
+
+| Operation | Result |
+|---|---|
+| `hash(rgbCHW)` | 64 fresh bytes from one exact forward pass |
+| `hamming(a, b)` | Number of differing bits, 0 through 512 |
+| `verify(proof, signals, expected)` | Boolean for the exact expected code |
+| `verify.verifiedHash(proof, signals)` | Verified code or `null` on rejection |
+| `verify.distance(proof, signals, reference)` | Bit distance, throws on rejection |
+
+For many references call `verifiedHash` once, reject `null`, then compare with cached codes using `hamming`. Choose a threshold using independent validation data for this model and your workload. The comparison runs locally outside the proof. A successful proof only establishes consistency with some private image. Obtain the 720-byte verification key independently for the intended setup. The package supplies no trusted key.
+
+The [forward path](forward.go) validates the weights at initialization, packs four filters together and sizes integer digits from each layer's maximum absolute row sum. It reconstructs the exact field result and returns only the sign bits. This skips generating witness wires, lookup tables and the WTNS. The native equivalent is `build/hash assets/model.bin reference.chw candidate.chw`. Its columns are hex code, distance from the first input and filename.
+
 ## Verify the bundled examples
 
 Run from the repository root with Go 1.26.8 and Make. The two examples use [procedural test images](testdata/README.md). No training data, Python, downloaded proving key or R1CS file is required.
@@ -54,30 +86,41 @@ make training-test train
 make trained-demo
 ```
 
+For a directory of your own images, use the [dataset instructions](docs/TRAINING.md#own-data) in a fresh run directory.
+
+```sh
+./veps prepare ./images
+./veps train --from-scratch
+./veps export --backend gnark
+```
+
+To adapt the included model, use `./veps train --finetune --out build/tuned` followed by `./veps export --backend gnark --run build/tuned`. This updates the final 512-output projection only.
+
 To audit the shipped model without training, run `python -m training.export assets/model.bin` with NumPy installed. Compare the output to [bounds.json](assets/bounds.json). The training tests also check the shipped codes with an independent Python integer implementation.
 
-## Browser
+## Browser and releases
 
-With TinyGo 0.45.0, Go 1.26.8, gzip and Node.js 24:
+Extract `veps-web.tar.gz` into an empty directory and serve it over HTTP. For a build from source use Go 1.26.8, TinyGo 0.45.0, Make, gzip and Node.js 24.
 
 ```sh
 make browser-test
 python3 -m http.server 8080 --bind 127.0.0.1
 ```
 
-Open [the local demo](http://127.0.0.1:8080/web/) to run the same vectors in a Web Worker. The [browser API](web/veps.mjs) loads the verifier and generator independently. Verification requires no model or R1CS. Witness generation streams 12.43 MB of compressed weights into WASM. Serve model.bin.gz as a gzip file without HTTP content decoding. Proof generation is native only.
+Open [the local demo](http://127.0.0.1:8080/web/) to run the vectors in a Web Worker. The module at [web/veps.mjs](web/veps.mjs) can be imported directly from that server. Preserve the relative layout of `web/` and `build/`. With a bundler, copy the required WASM files and weights from `node_modules/veps-phash/build/` to a static directory. Pass its absolute URL with a trailing slash to `createHasher(base)`, `verifier(key, base)` or `witnessGenerator(base)`. Serve `model.bin.gz` as a gzip file without HTTP content decoding.
 
-```js
-import { verifier, witnessGenerator } from './web/veps.mjs';
+| Operation | Runtime assets beyond the JS loader |
+|---|---|
+| Hamming distance only | None |
+| Forward | hash.wasm (~290 kB) and model.bin.gz (12.43 MB) |
+| Proof verification | verify.wasm (~2 MB) |
+| Private audit witness | witness.wasm (~345 kB) and model.bin.gz |
 
-const check = await verifier(trustedKey);
-const valid = check(proof, publicSignals, expectedHash);
+Verification downloads no weights or R1CS. `const generate = await witnessGenerator()` gives a synchronous `generate(rgbCHW)` function that returns private WTNS data. Proof generation is native only. The build [renames one private serializer](tools/build-verify.sh) in a temporary copy of gnark to work around a TinyGo method-name conflict.
 
-const generate = await witnessGenerator();
-const privateWTNS = generate(rgbCHW);
-```
+On a Ryzen 5 2600 in a local headless Chrome Worker, the first forward took 284 ms and three subsequent calls took 186–194 ms. Verification with distance took 57 and 24 ms on two fixtures. These timings exclude module loading, weight preparation and image decoding. Run `node web/test.mjs hash` for local forward timings.
 
-All buffers are Uint8Array instances. The build [renames one private serializer](tools/build-verify.sh) in a temporary copy of gnark to work around a TinyGo method-name conflict. The module cache and verification logic remain unchanged.
+`make package` installs the tarball into an empty consumer directory offline and tests the public API. `make release` on Linux amd64 adds the native and web archives and SHA-256 checksums in `build/release/`. GitHub Actions tests commits and pull requests. A matching version tag such as `v0.1.0` creates a GitHub Release after all jobs pass. The separate manual npm workflow takes a release tag, checks the package checksum, name and version and publishes the same tarball. Configure the `npm` environment with a scoped `NPM_TOKEN` before using it.
 
 ## Review map
 

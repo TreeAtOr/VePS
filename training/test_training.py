@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -6,14 +7,41 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .data import LEVELS, PairDataset, dataset
-from .export import audit
+from .data import LEVELS, PairDataset, dataset, synthetic
+from .export import audit, decode, encode
 from .model import signs, straight_through
+from .prepare import prepare
 from .reference import hash_rgb
 from .selection import evaluate, select_rows
 
 
 class Pipeline(unittest.TestCase):
+    def test_prepare(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "images"
+            for i in range(8):
+                folder = root / str(i)
+                folder.mkdir(parents=True)
+                synthetic(i).save(folder / "original.png")
+                synthetic(i + 8).save(folder / "variant.png")
+            synthetic(0).save(root / "0" / "copy.png")
+            paths = [Path(tmp) / name for name in ("one.json", "two.json")]
+            for path in paths:
+                prepare(root, path, group_by_parent=True)
+            self.assertEqual(paths[0].read_bytes(), paths[1].read_bytes())
+            splits = dataset(paths[0])
+            self.assertEqual([len(x) for x in splits.values()], [8, 4, 4])
+            synthetic(0).save(root / "1" / "copy.png")
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                prepare(root, Path(tmp) / "bad.json", group_by_parent=True)
+
+    def test_dequantize(self):
+        model = Path("assets/model.bin").read_bytes()
+        restored = encode(decode(model))
+        self.assertEqual(
+            hashlib.sha256(restored).digest(), hashlib.sha256(model).digest()
+        )
+
     def test_split_leakage(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "manifest.json"

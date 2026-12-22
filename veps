@@ -1,0 +1,10 @@
+#!/bin/sh
+# Run from the repository root with the training environment activated.
+set -eu
+case "${1:-}" in
+  prepare) shift; exec "${PYTHON:-python3}" -m training.prepare "$@" ;;
+  train) shift; exec sh tools/train.sh --local "$@" ;;
+  export) shift; exec "${PYTHON:-python3}" -m training.gnark "$@" ;;
+  *) echo 'Usage: ./veps prepare DIRECTORY | train (--from-scratch | --finetune [MODEL]) | export --backend gnark' >&2
+     exit 2 ;;
+esac

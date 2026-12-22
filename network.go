@@ -104,6 +104,16 @@ func dot(x []limbs, w []int16) F {
 	return v
 }
 
+// source returns the CHW offset for patch p and kernel column j, or -1 for padding.
+func (d layer) source(side, out, p, j int) int {
+	y := (p/out)*d.stride + (j/d.k)%d.k - d.pad
+	x := (p%out)*d.stride + j%d.k - d.pad
+	if y < 0 || x < 0 || x >= side || y >= side {
+		return -1
+	}
+	return (j/(d.k*d.k)*side+y)*side + x
+}
+
 // Each patch follows CHW order. Padding has no terms in the affine row.
 func (t *Trace) patches(prev []int, side, out int, d layer) ([]int, []limbs) {
 	fan := d.in * d.k * d.k
@@ -114,12 +124,11 @@ func (t *Trace) patches(prev []int, side, out int, d layer) ([]int, []limbs) {
 	}
 	for p := 0; p < out*out; p++ {
 		for j := 0; j < fan; j++ {
-			y := (p/out)*d.stride + (j/d.k)%d.k - d.pad
-			x := (p%out)*d.stride + j%d.k - d.pad
-			if y < 0 || x < 0 || x >= side || y >= side {
+			src := d.source(side, out, p, j)
+			if src < 0 {
 				continue
 			}
-			id := prev[(j/(d.k*d.k)*side+y)*side+x]
+			id := prev[src]
 			idx := p*fan + j
 			ids[idx] = id
 			if t.emit == nil {
@@ -158,6 +167,40 @@ func (t *Trace) neuron(layer int, value, scale F, terms LC) int {
 	return id
 }
 
+type parameters struct {
+	weights, bias []byte
+	first         bool
+}
+
+func (d layer) read(data []byte) (parameters, []byte) {
+	fan := d.in * d.k * d.k
+	width := 2
+	if d == layers[0] {
+		width = 1
+	}
+	end := fan * d.out * width
+	weights, bias := data[:end], data[end:end+32*d.out]
+	return parameters{weights, bias, width == 1}, data[end+32*d.out:]
+}
+
+func (params parameters) row(o int, w []int16) F {
+	fan := len(w)
+	b, _ := fr.LittleEndian.Element((*[32]byte)(params.bias[o*32:]))
+	for j := range w {
+		idx := o*fan + j
+		if params.first {
+			w[j] = int16(int8(params.weights[idx]))
+			// Fold the unpadded input normalization 2p-255 into Conv1.
+			b = add(b, num(-255*int(w[j])))
+			w[j] *= 2
+		} else {
+			w[j] = int16(le.Uint16(params.weights[2*idx:]))
+		}
+	}
+
+	return b
+}
+
 func (t *Trace) network(model []byte) []int {
 	data := model[12:]
 	prev := t.Phase[:Pixels]
@@ -166,13 +209,8 @@ func (t *Trace) network(model []byte) []int {
 	for l, d := range layers {
 		fan := d.in * d.k * d.k
 		out := (side+2*d.pad-d.k)/d.stride + 1
-		width := 2
-		if l == 0 {
-			width = 1
-		}
-		end := fan * d.out * width
-		weights, bias := data[:end], data[end:end+32*d.out]
-		data = data[end+32*d.out:]
+		params, rest := d.read(data)
+		data = rest
 		den = mul(den, pow(d.exp))
 		ids, cols := t.patches(prev, side, out, d)
 		next := make([]int, 0, d.out*out*out)
@@ -182,18 +220,7 @@ func (t *Trace) network(model []byte) []int {
 			terms = make(LC, 0, fan+1)
 		}
 		for o := 0; o < d.out; o++ {
-			b, _ := fr.LittleEndian.Element((*[32]byte)(bias[o*32:]))
-			for j := range w {
-				idx := o*fan + j
-				if l == 0 {
-					w[j] = int16(int8(weights[idx]))
-					// Fold the unpadded input normalization 2p-255 into Conv1.
-					b = add(b, num(-255*int(w[j])))
-					w[j] *= 2
-				} else {
-					w[j] = int16(le.Uint16(weights[2*idx:]))
-				}
-			}
+			b := params.row(o, w)
 			for p := 0; p < out*out; p++ {
 				v := b
 				if t.emit == nil {

@@ -40,7 +40,28 @@ The default data generator makes 64 deterministic images from random 8×8 color 
 
 ### Own data
 
-Supply a JSON manifest with a `records` array. Each record has a path relative to the manifest, a stable image ID, an identity group and a split. For example, one record could be
+From the repository root with the Python environment activated, use a folder containing at least six distinct source groups.
+
+```sh
+./veps prepare ./images
+./veps train --from-scratch
+./veps export --backend gnark
+build/training/bin/hash build/training/model.bin testdata/0/input.chw
+```
+
+Preparation reads images recursively using Pillow, applies EXIF orientation, converts to RGB and removes duplicates with identical dimensions and decoded RGB bytes. By default each remaining image is a source. For copies, crops and edits of one source, put each family in its own directory and use `--group-by-parent`. Identical images in two groups cause an error. Class folders are only appropriate when each class represents one identity. The split uses a deterministic shuffle of groups, with 10% rounded down for each of validation and test, at least two groups each, and the rest for training. Check `build/manifest.json` before training. Files and run directories must be fresh. Change paths with `prepare --out`, `train --manifest`, `train --out` and `export --run`.
+
+To adapt the included model on the same data, skip the teacher and row selection.
+
+```sh
+./veps train --finetune --head-epochs 6 --out build/tuned
+./veps export --backend gnark --run build/tuned
+build/tuned/bin/prove build/tuned/model.bin build/tuned/proofs testdata/0/input.chw
+```
+
+`--finetune` starts with the shipped integer model by default. An optional path selects a compatible integer `.bin` or a trusted FP32 `.pt` from a 512-output run. Decoding divides weights by their layer scales and signed biases by the preactivation scales. The FP32 initialization round-trips to the shipped model bytes. The original FP32 values and optimizer state cannot be recovered. Only the final layer is updated. The run log records the starting digest. Export audits the selected checkpoint and builds a new hash tool, witness generator, prover and verifier. A new model needs its own setup. The npm build uses the bundled profile.
+
+For manual splits supply a JSON manifest with a `records` array. Each record has a path relative to the manifest, a stable image ID, an identity group and a split. For example, one record could be
 
 ```json
 {"path":"images/17.png","id":"17-crop","group":"17","split":"train"}

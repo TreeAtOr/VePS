@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import io
 import json
 import random
 from pathlib import Path
@@ -10,7 +11,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from .data import LEVELS, PairDataset, dataset, subset
-from .export import export
+from .export import decode, export
 from .model import HashNet, head_loss, signs, teacher_loss
 from .selection import evaluate, select_rows
 
@@ -116,7 +117,7 @@ def tune(net, train, validation, args):
     initial, nearest = mine(fc, x, groups, args)
     opt = torch.optim.AdamW(fc.parameters(), lr=3e-6, weight_decay=0.0)
     best = -1.0
-    for epoch in range(1, 7):
+    for epoch in range(1, args.head_epochs + 1):
         for ids in torch.randperm(len(x)).split(args.batch):
             pairs = x[ids].to(args.device)
             negatives = x[nearest[ids], 0].to(args.device)
@@ -142,14 +143,29 @@ def tune(net, train, validation, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--manifest", type=Path, help="default: 64 procedural images")
+    parser.add_argument("--local", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--out", type=Path, default=Path("build/training"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--from-scratch", action="store_true")
+    mode.add_argument(
+        "--finetune",
+        type=Path,
+        nargs="?",
+        const=Path("assets/model.bin"),
+        help="tune the head of a 512-bit .bin or .pt model",
+    )
+    parser.add_argument("--head-epochs", type=int, default=6)
+    parser.add_argument("--manifest", type=Path, help="path to the prepared manifest")
     parser.add_argument("--epochs", type=int, default=3, help="teacher epochs")
     parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     args = parser.parse_args()
-    if args.batch < 2 or args.epochs < 1:
+    if args.local:
+        if not args.from_scratch and not args.finetune:
+            parser.error("choose --from-scratch or --finetune")
+        args.manifest = args.manifest or Path("build/manifest.json")
+    if args.batch < 2 or args.epochs < 1 or args.head_epochs < 1:
         parser.error("need batch >= 2 and epochs >= 1")
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
@@ -161,8 +177,24 @@ def main():
     splits = dataset(args.manifest)
     args.out.mkdir(parents=True, exist_ok=False)
     train = splits["train"]
-    net, losses = train_teacher(train, args)
-    keep = prune(net, train, args)
+    initialization = None
+    if args.finetune:
+        checkpoint = args.finetune.read_bytes()
+        initialization = hashlib.sha256(checkpoint).hexdigest()
+        if args.finetune.suffix == ".bin":
+            state = decode(checkpoint)
+        else:
+            state = torch.load(
+                io.BytesIO(checkpoint), map_location="cpu", weights_only=True
+            )
+        net = HashNet(512)
+        net.load_state_dict(state.get("ema", state))
+        del checkpoint, state
+        net.to(args.device).eval()
+        losses, keep = [], None
+    else:
+        net, losses = train_teacher(train, args)
+        keep = prune(net, train, args)
     val = cache(net, subset(splits["val"], 2048, args.seed + 1), args)
     selected, history = tune(net, train, val, args)
     test = cache(net, subset(splits["test"], 2048, args.seed + 2), args)
@@ -175,6 +207,7 @@ def main():
         "seed": args.seed,
         "device": args.device,
         "batch": args.batch,
+        "initialization_sha256": initialization,
         "teacher_loss": losses,
         "selected_rows": keep,
         "validation_fp32": history,

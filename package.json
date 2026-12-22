@@ -1,0 +1,31 @@
+{
+  "name": "veps-phash",
+  "version": "0.1.0",
+  "description": "VePS 512-bit perceptual image hashes and Groth16 verification in WebAssembly",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./web/veps.d.mts",
+      "import": "./web/veps.mjs"
+    },
+    "./build/*": "./build/*"
+  },
+  "types": "./web/veps.d.mts",
+  "files": [
+    "web/veps.mjs",
+    "web/veps.d.mts",
+    "build/wasm_exec.js",
+    "build/hash.wasm",
+    "build/verify.wasm",
+    "build/witness.wasm",
+    "build/model.bin.gz",
+    "build/THIRD_PARTY.txt",
+    "docs/PROTOCOL.md"
+  ],
+  "scripts": {
+    "build": "make wasm",
+    "test": "node web/test.mjs",
+    "prepack": "node tools/check-assets.mjs"
+  }
+}

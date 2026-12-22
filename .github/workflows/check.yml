@@ -26,6 +26,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -37,3 +40,71 @@ jobs:
           make train TRAIN_DIR=build/replay
           cmp build/training/model.bin build/replay/model.bin
           cmp build/training/run.json build/replay/run.json
+      - name: Exercise preparation and fine-tuning on a folder
+        run: |
+          mkdir -p build/images
+          python -c "from training.data import synthetic; [synthetic(i).save(f'build/images/{i}.png') for i in range(14)]"
+          ./veps prepare build/images
+          ./veps train --finetune --head-epochs 1 --out build/tuned
+          ./veps export --backend gnark --run build/tuned
+          build/tuned/bin/hash build/tuned/model.bin testdata/0/input.chw >build/tuned/forward.txt
+          build/tuned/bin/prove build/tuned/model.bin build/tuned/proofs testdata/0/input.chw
+          python -c "from pathlib import Path; run = Path('build/tuned'); (run/'expected.bin').write_bytes(bytes.fromhex((run/'forward.txt').read_text().split()[0]))"
+          build/tuned/bin/verify build/tuned/proofs/vk.bin build/tuned/proofs/0 build/tuned/expected.bin
+
+  distribution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install TinyGo 0.45.0
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/tinygo-org/tinygo/releases/download/v0.45.0/tinygo0.45.0.linux-amd64.tar.gz -o compiler.tar.gz
+          echo 'a8557e525b8b125b02ca52b6ece5ec3bd9bda8e6d9a04321a3b3a9c5c82bc8a8  compiler.tar.gz' | sha256sum -c -
+          tar xzf compiler.tar.gz
+          echo "$RUNNER_TEMP/tinygo/bin" >> "$GITHUB_PATH"
+          echo "TINYGOROOT=$RUNNER_TEMP/tinygo" >> "$GITHUB_ENV"
+      - name: Check release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - run: go mod download && go mod verify
+      - name: Test WASM, install the npm archive offline and package Linux binaries
+        run: make release
+      - name: Smoke test extracted distributions
+        run: |
+          mkdir -p build/native-test build/web-test
+          tar xzf build/release/veps-linux-amd64.tar.gz -C build/native-test
+          tar xzf build/release/veps-web.tar.gz -C build/web-test
+          (cd build/native-test && build/verify testdata/vk.bin testdata/0 testdata/0/hash.bin)
+          node build/web-test/web/test.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veps-release
+          path: build/release/
+          if-no-files-found: error
+
+  release:
+    needs: [native, training, distribution]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: veps-release
+          path: dist
+      - name: Attach tested archives to the matching tag
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes *.tgz *.tar.gz SHA256SUMS

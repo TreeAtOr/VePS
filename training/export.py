@@ -92,6 +92,35 @@ def audit(data):
     return {"model_sha256": hashlib.sha256(data).hexdigest(), "layers": layers}
 
 
+def decode(data):
+    """Approximate FP32 initialization from a range-checked integer model."""
+    import torch
+
+    audit(data)
+    offset = len(HEADER)
+    scale = 255
+    state = {}
+    for name, outputs, inputs, area, exponent in LAYERS:
+        scale <<= exponent
+        dtype = "i1" if name == "conv1" else "<i2"
+        w = np.frombuffer(data, dtype, outputs * inputs * area, offset)
+        offset += w.nbytes
+        shape = (outputs, inputs, int(area**0.5), int(area**0.5))
+        if name == "fc":
+            shape = (outputs, inputs * area)
+        state[name + ".weight"] = torch.from_numpy(
+            w.astype(np.float32).reshape(shape)
+        ) / (1 << exponent)
+        bias = []
+        for _ in range(outputs):
+            raw = int.from_bytes(data[offset : offset + 32], "little")
+            offset += 32
+            bias.append((raw - P if raw > P // 2 else raw) / scale)
+        state[name + ".bias"] = torch.tensor(bias, dtype=torch.float32)
+        scale *= scale
+    return state
+
+
 def export(state, out):
     data = encode(state)
     report = audit(data)

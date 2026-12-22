@@ -1,0 +1,38 @@
+name: Publish a released npm archive
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing GitHub release tag, e.g. v0.1.0
+        required: true
+        type: string
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    environment: npm
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - name: Fetch and validate the released package
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'veps-phash-*.tgz' --pattern SHA256SUMS
+          sha256sum --check --ignore-missing SHA256SUMS
+          pkg="veps-phash-${TAG#v}.tgz"
+          sha256sum "$pkg" | grep -Fx -f - SHA256SUMS
+          tar -xOzf "$pkg" package/package.json | node -e '
+            const p = JSON.parse(require("node:fs").readFileSync(0));
+            if (p.name !== "veps-phash" || "v" + p.version !== process.env.TAG) process.exit(1)'
+      - name: Publish without rebuilding
+        env:
+          TAG: ${{ inputs.tag }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish "veps-phash-${TAG#v}.tgz" --access public --ignore-scripts
