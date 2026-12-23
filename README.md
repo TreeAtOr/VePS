@@ -8,7 +8,7 @@ Suppose you maintain a catalogue of reference images. You hash each reference on
 
 **What if the contributor also sends a JPEG?** The proof alone cannot tell you whether the contributor used the pixels from that file. If you have the JPEG and want to check its code, decode it and compute the hash locally.
 
-[Run the example](#run-the-example) · [Verify in JavaScript](#verify-in-javascript) · [How it works](#how-it-works) · [Training](#training-and-reproducibility) · [Protocol and assumptions](docs/PROTOCOL.md)
+[Run the example](#run-the-example) · [Verify in JavaScript](#verify-in-javascript) · [How it works](#how-it-works) · [Training](#training-and-reproducibility) · [Protocol](docs/PROTOCOL.md) · [What Lean proves](docs/FORMAL.md) · [Что доказывает Lean](docs/FORMAL.ru.md)
 
 ## Run the example
 
@@ -39,9 +39,9 @@ The command exits with status 1 and prints `unexpected pHash`. The checkerboard 
 
 ## What the verifier learns
 
-Under the [protocol assumptions](docs/PROTOCOL.md), a valid proof establishes a claim about the prover’s knowledge.
+Under the [assumptions of the formal statement](docs/FORMAL.md), verification gives the following conclusion.
 
-> The prover knows a 128 × 128 RGB image whose hash under the agreed model equals the public code. Packing those same pixels into polynomial coefficients and evaluating the polynomial at the public point `r` gives the public value `Y`.
+> There exists a 128 × 128 RGB image whose hash under the agreed model equals the public code. Packing those same pixels into polynomial coefficients and evaluating the polynomial at the public point `r` gives the public value `Y`.
 
 The prover sends `proof.bin` and `public.bin`. The verifier obtains the key independently for the intended circuit and setup.
 
@@ -60,6 +60,14 @@ The separate `hash.bin` is a copy of the public code. If a particular code is re
 **Identity.** A valid proof can be forwarded. Verification alone does not establish who created it, who owns the image or when the computation took place.
 
 **Trust.** A key chosen by the prover could describe a different computation. The bundled key comes from a local test setup and is intended only for the examples. The combined protocol has neither an independent audit nor an end-to-end security proof.
+
+### What Lean checks
+
+Could a prover fill in the circuit variables a different way and get an incorrect output? [The circuit theorem](formal/VePS/Statement.lean) covers **every assignment satisfying the equations**. It proves that the 512 bits and `Y` come from the same byte array, with one possible exception. The batched byte check could accept an out-of-range value. For any one fixed set of committed values, [Lean bounds this exception](formal/VePS/Bound.lean) by 65,279 distinct challenges `β`. That count alone gives no error probability for the full protocol.
+
+The critical assumption is that an accepted Groth16 proof corresponds to a solution of these equations with the same public and committed values. Lean takes that connection as a premise. The [formal guide](docs/FORMAL.md) explains the roles of the key, the transcript and the field arithmetic, and what the result implies for Hamming distance.
+
+Run `make formal` from source with Go 1.26.8 and Lean 4.36.0. The Lean kernel checks the general theorems. A compiled Lean program then reads the weights independently, compares all 235,883 rows extracted from gnark and the order of all 65,281 committed variables, and checks a concrete solution on the first test image. Run `make lean-recheck` to replay the proofs in a fresh kernel environment.
 
 ## Verify in JavaScript
 

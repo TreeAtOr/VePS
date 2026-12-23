@@ -1,5 +1,7 @@
 # What a VePS proof checks
 
+[Formal guarantees and assumptions](FORMAL.md) · [Что доказывает Lean](FORMAL.ru.md)
+
 ## Statement and trust boundary
 
 A verifier starts with a **trusted verification key for one model and circuit**, and an expected 64-byte code H. The intended statement is knowledge of a vector x of 49,152 bytes for which the specified quantized network returns H and the public polynomial evaluation Y is consistent with x. The prover supplies a Groth16 proof with one commitment and seven public field elements. The verifier also checks the Fiat–Shamir transcript.
@@ -64,6 +66,8 @@ For each query xᵢ and table entry j in 0…255 with multiplicity mⱼ, [trace.
 ```
 
 This is the logarithmic derivative identity from [Haböck's lookup argument](https://eprint.iacr.org/2022/1530). For fixed queries outside the table, the rational difference has a pole with nonzero multiplicity since the query count is below the characteristic. Clearing denominators gives a nonzero polynomial of degree at most 65,279. For one uniform β outside the table the corresponding fixed-instance bound is 65,279/(p−256). This calculation does not account for adaptive transcript searches or prove security of the full construction. It requires the commitments to bind the actual lookup wires and the multiplicities before β. Checking the sums with freely chosen multiplicities would be insufficient.
+
+[Lean proves the count](../formal/VePS/Bound.lean) directly for the rational identity, including repeated queries. [`wrong_acceptance_count`](../formal/VePS.lean) applies it to accepted statements under the extraction premise, holding the committed vector fixed.
 
 The binding below is SHA-256 of gnark's uncompressed C.Marshal(). Strings are ASCII, concatenated with no separators. LE32 is an unsigned four-byte counter. FrLE encodes 32 bytes. H is the concatenation of four 16-byte big-endian words.
 

@@ -21,7 +21,16 @@
     "build/witness.wasm",
     "build/model.bin.gz",
     "build/THIRD_PARTY.txt",
-    "docs/PROTOCOL.md"
+    "docs/PROTOCOL.md",
+    "docs/FORMAL.md",
+    "docs/FORMAL.ru.md",
+    "formal/lean-toolchain",
+    "formal/lakefile.toml",
+    "formal/lake-manifest.json",
+    "formal/Axioms.lean",
+    "formal/Main.lean",
+    "formal/VePS.lean",
+    "formal/VePS"
   ],
   "scripts": {
     "build": "make wasm",

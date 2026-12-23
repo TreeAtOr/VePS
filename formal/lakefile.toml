@@ -1,0 +1,10 @@
+name = "veps"
+version = "0.1.0"
+defaultTargets = ["VePS", "audit"]
+
+[[lean_lib]]
+name = "VePS"
+
+[[lean_exe]]
+name = "audit"
+root = "Main"

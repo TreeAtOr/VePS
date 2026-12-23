@@ -52,6 +52,24 @@ jobs:
           python -c "from pathlib import Path; run = Path('build/tuned'); (run/'expected.bin').write_bytes(bytes.fromhex((run/'forward.txt').read_text().split()[0]))"
           build/tuned/bin/verify build/tuned/proofs/vk.bin build/tuned/proofs/0 build/tuned/expected.bin
 
+  formal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install pinned Lean toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y elan
+          elan toolchain install "$(cat formal/lean-toolchain)"
+      - name: Check proofs, extract gnark rows and replay the test input
+        run: make formal
+      - name: Replay the theorem library in a fresh Lean kernel environment
+        run: make lean-recheck
+
   distribution:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -91,7 +109,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [native, training, distribution]
+    needs: [native, training, formal, distribution]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
